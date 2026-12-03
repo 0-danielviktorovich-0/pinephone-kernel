@@ -1,0 +1,52 @@
+From: pprescue forge <build@pprescue.local>
+Subject: [PATCH] staging: rtl8723cs: nl80211 monitor entry must mirror WEXT
+ connect side effects (ESKIZ - NOT APPLIED, no build performed)
+
+Root cause of "nl80211 monitor: RX ok, TX injection 0/30 silently"
+(#9-pprescue6, diagnosed live 2026-12-03, no rebuild):
+
+cfg80211_rtw_change_iface() sets the same mlme/HW monitor state as
+rtw_wx_set_mode(), but calls rtw_indicate_connect() only under
+CONFIG_MONITOR_MODE_XMIT - which include/drv_conf.h leaves commented
+out. rtw_wx_set_mode() (WEXT path, working 30/30) calls it
+unconditionally.
+
+rtw_indicate_connect() sets WIFI_ASOC_STATE and calls
+rtw_os_indicate_connect() -> rtw_netif_carrier_on(). Without it wlan0
+stays NO-CARRIER (carrier was dropped by the STA disconnect that
+precedes monitor entry). A carrier-off netdev has its qdiscs
+deactivated (linkwatch -> dev_deactivate(), setting
+__QDISC_STATE_DEACTIVATED on every qdisc), and __dev_xmit_skb() then
+silently drops every raw 802.11 injection frame with NET_XMIT_DROP
+before the driver is reached: ndo_start_xmit (rtw_xmit_entry ->
+rtw_monitor_xmit_entry) is never called, tc "Sent" counters stay
+frozen, and dropped=0 because __qdisc_drop() does not count.
+packet_snd() ignores the dev_queue_xmit() return value, so aireplay-ng
+sees successful writes and no errors.
+
+In-place causality proof on the phone: running `iwconfig wlan0 mode
+monitor` on top of an already-active nl80211 monitor (no radio state
+change, only the indicate_connect side effects) flips carrier 0->1,
+fwstate 0x80000000->0x80000001 and aireplay -9 from 0/30 to 30/30.
+Full state diff of both entries: forge/rtl8723cs-injection-analysis.md,
+section "nl80211-TX-диагностика"; raw evidence:
+forge/evidence-nl80211-tx-2026-12-03.tar.gz.
+
+Fix: enable the vendor's own switch (option A, 1 line). Alternative B:
+drop the #ifdef around rtw_indicate_connect() in
+cfg80211_rtw_change_iface (ioctl_cfg80211.c:2708). Live test showed no
+cfg80211 warnings from indicate_connect under iftype=monitor.
+
+---
+--- a/drivers/staging/rtl8723cs/include/drv_conf.h
++++ b/drivers/staging/rtl8723cs/include/drv_conf.h
+@@ -179,3 +179,8 @@
+ #ifdef CONFIG_WIFI_MONITOR
+-	/*	#define CONFIG_MONITOR_MODE_XMIT	*/
++	/* pprescue: without this the nl80211 monitor entry
++	 * (cfg80211_rtw_change_iface) skips rtw_indicate_connect(),
++	 * wlan0 stays NO-CARRIER, its qdiscs stay deactivated and all
++	 * raw 802.11 TX is silently dropped in __dev_xmit_skb()
++	 * (NET_XMIT_DROP) before reaching the driver. */
++	#define CONFIG_MONITOR_MODE_XMIT
+ #endif

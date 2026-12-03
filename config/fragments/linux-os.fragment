@@ -1,0 +1,66 @@
+# ============================================================
+# linux-os.fragment — переносимое НЕ-NetHunter: ядро полноценной ОС
+# ============================================================
+# Источник: begonia union-fragment.conf (Halium/droidspaces-часть), nethunter-full
+# «LINUX-СТОРОНА», defconfigs/nova_begonia_user_ksu_defconfig — после фильтра
+# «применимо к mainline A64» (полный разбор: W12-begonia-to-pinephone-features).
+# ============================================================
+
+# --- Forensics/отладка паник (аналог begonia pstore/ramoops-стека) ---
+# Урок begonia: ramoops поймал скрытую панику #19, которую ничто другое не видело.
+CONFIG_PSTORE=y
+# требует ramoops-резерва в DTS — см. фальсификатор W12
+CONFIG_PSTORE_RAM=m
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
+
+# --- Динамическая трассировка (RE/диагностика) ---
+CONFIG_KPROBES=y
+CONFIG_KPROBE_EVENTS=y
+# Уже =y в pmOS: FTRACE, KALLSYMS, UPROBE_EVENTS, DYNAMIC_DEBUG, STACKTRACE.
+
+# --- kexec: file-based вариант (базовый KEXEC=y у pmOS уже есть) ---
+CONFIG_KEXEC_FILE=y
+
+# --- LSM полноценной ОС (Debian/Droidian-совместимость, multi-user) ---
+CONFIG_SECURITY_APPARMOR=y
+CONFIG_SECURITY_YAMA=y
+# SELinux/SMACK НЕ переносим (Android-стек begonia; pmOS их не использует).
+# ANDROID_BINDER_IPC=y уже в pmOS-конфиге (Waydroid-совместимость) — не трогать.
+
+# --- Сетевые туннели/оверлеи (begonia: OVS/IPVLAN/VXLAN/GRE/FOU/GENEVE/XDP) ---
+CONFIG_OPENVSWITCH=m
+CONFIG_GENEVE=m
+CONFIG_NET_IPGRE_DEMUX=m
+# requires NET_IPGRE_DEMUX
+CONFIG_NET_IPGRE=m
+CONFIG_NET_FOU=m
+# FOU/GUE-инкапсуляции (WGRE-класс обводов)
+CONFIG_NET_FOU_IP_TUNNELS=y
+CONFIG_XDP_SOCKETS=y
+CONFIG_VSOCKETS=m
+CONFIG_VSOCKETS_DIAG=m
+# Уже =m в pmOS: WIREGUARD, TUN=y, IPVLAN, VXLAN, MACVLAN, BRIDGE, VETH — не выключать.
+
+# --- Шедулеры/конгешн: BFQ + BBR (begonia-стандарт под мобильные сети и SD) ---
+# активировать рантаймом: echo bfq > /sys/block/.../scheduler
+CONFIG_IOSCHED_BFQ=m
+CONFIG_TCP_CONG_ADVANCED=y
+# активировать рантаймом: sysctl net.ipv4.tcp_congestion_control=bbr
+CONFIG_TCP_CONG_BBR=m
+# CPU-губернаторы переносить не нужно: ONDEMAND/CONSERVATIVE/USERSPACE/POWERSAVE/
+# PERFORMANCE/SCHEDUTIL уже в pmOS; INTERACTIVE удалён из mainline (не существует).
+
+# --- Память: что осознанно НЕ переносим ---
+# ZSWAP: у begonia swap лежал на eMMC-разделе; на PinePhone swap = zram,
+# а zswap поверх zram-свинга не работает (double caching) — НЕ включать.
+# ZRAM_WRITEBACK: возможен (=m), но выметает страницы на SD и ускоряет износ —
+# по умолчанию нет; осознанно, если появится SSD-классный носитель.
+# KSM/THP/COMPACTION — уже =y в pmOS.
+
+# --- ЧТО НЕ ПЕРЕНОСИТЬ ИЗ BEGONIA-КОНФИГА (Android/MTK-специфика, W12 §7) ---
+# ANDROID_PARANOID_NETWORK (удалён из mainline с 5.x; вредит GNU/Linux-процессам)
+# ANDROID_BINDER/BINDERFS/ASHMEM-«дельты» (pmOS уже несёт BINDER_IPC=y для Waydroid)
+# CPU_FREQ_GOV_INTERACTIVE, MTK_* (EEM/GED/FPSGO/WALT/PTPOD...), PN553 NFC, Pox-фичи,
+# KSU/SUSFS (рут есть в самой ОС), WALT, QCOM-стек.
+# MODVERSIONS/MODULE_FORCE_LOAD/UNLOAD — НЕ включать: сломает ABI pmOS-модулей.

@@ -1,0 +1,60 @@
+From: pprescue forge <build@pprescue.local>
+Subject: [PATCH] staging: rtl8723cs: fix nl80211 monitor interface creation deadlock
+
+`iw phy phy0 interface add mon0 type monitor` blocked forever (iw stuck
+in D state). Task stack dump on the device showed the block inside
+cfg80211_netdev_notifier_call <- register_netdevice <-
+cfg80211_rtw_add_virtual_intf [8723cs] <- nl80211_new_interface.
+
+Root cause (verified against 6.18 cfg80211 sources): nl80211_new_interface()
+holds the wiphy mutex (guard(wiphy)) for the whole add_virtual_intf()
+call; the driver calls the legacy register_netdevice(), whose
+NETDEV_REGISTER notifier re-acquires the same wiphy mutex when the wdev
+is not yet registered (net/wireless/core.c,
+cfg80211_netdev_notifier_call case NETDEV_REGISTER) - a self-deadlock.
+The WEXT path (iwconfig wlan0 mode monitor) never goes through
+add_virtual_intf(), which is why community TX injection only ever worked
+there. The main STA netdev registers from rtw_drv_register() outside
+nl80211 context, so it is unaffected.
+
+Since 5.12 cfg80211 provides cfg80211_register_netdevice() /
+cfg80211_unregister_netdevice() exactly for this context; their contract
+says: "In contexts coming from cfg80211 callbacks, you must call this
+rather than register_netdevice()" - they mark the wdev
+registered/registering before touching the netdev so the notifier takes
+no lock.
+
+Use them on both the monitor interface add and delete paths. This
+unlocks the nl80211 monitor TX-injection path fixed in 0013.
+
+---
+--- a/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
++++ b/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
+@@ -4999,7 +4999,17 @@
+ 	mon_wdev->iftype = NL80211_IFTYPE_MONITOR;
+ 	mon_ndev->ieee80211_ptr = mon_wdev;
+ 
++/* pprescue monitor-iface fix: nl80211_new_interface() holds the wiphy
++ * mutex for the whole add_virtual_intf() call; the legacy
++ * register_netdevice() re-locks it from the NETDEV_REGISTER notifier
++ * (!wdev->registered) -> self-deadlock. cfg80211_register_netdevice()
++ * is the required API here: it marks the wdev registered first, so
++ * the notifier takes no lock. */
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
++	ret = cfg80211_register_netdevice(mon_ndev);
++#else
+ 	ret = register_netdevice(mon_ndev);
++#endif
+ 	if (ret)
+ 		goto out;
+ 
+@@ -6692,5 +6702,8 @@
+ 		if (ndev == pwdev_priv->pmon_ndev) {
+-			unregister_netdevice(ndev);
++			/* pprescue monitor-iface fix: same wiphy-mutex
++			 * self-deadlock class as the add path; the
++			 * NETDEV_UNREGISTER notifier must not re-lock. */
++			cfg80211_unregister_netdevice(ndev);
+ 			pwdev_priv->pmon_ndev = NULL;
+ 			pwdev_priv->ifname_mon[0] = '\0';
+ 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));

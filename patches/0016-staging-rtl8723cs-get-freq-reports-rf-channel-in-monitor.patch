@@ -1,0 +1,55 @@
+From: pprescue forge <build@pprescue.local>
+Subject: [PATCH] staging: rtl8723cs: SIOCGIWFREQ reports the actual RF channel in monitor state
+
+aireplay-ng (and every other wext-based injector) refuses to transmit
+when the reported interface channel disagrees with the target AP:
+"wlan0 is on channel 1, but the AP uses channel 3". On rtl8723cs that
+check dies before any TX attempt even though the radio is actually
+tuned to the AP channel: rtw_wx_get_freq() answers SIOCGIWFREQ from
+mlmeextpriv.cur_channel whenever the adapter is not associated, and in
+monitor state that variable can hold the registry default (1) while
+the RF sits on the channel the STA left behind (3 - proven on-device:
+75 frames captured in 6 s from the ch3 AP on the wlan0-monitor while
+SIOCGIWFREQ kept reporting ch1). mlmeextpriv.cur_channel is only
+written by join/set_freq/site-survey paths; entering monitor mode via
+cfg80211_rtw_change_iface() (iw dev wlan0 set type monitor - the only
+working path on this driver, see 0015 analysis) touches neither it nor
+the RF tuning, and NetworkManager-driven flows can leave it reset to
+the registry default.
+
+dvobj->oper_channel is the driver's own record of the real tune: it is
+updated by rtw_set_oper_ch() inside set_channel_bwmode() - the single
+choke point every actual RF channel change goes through (join, AP
+start, scan restore, explicit set_freq/set_monitor_channel). Reporting
+it in monitor state makes SIOCGIWFREQ tell the truth about where the
+radio actually is, so the wext consistency checks pass and frames
+reach the TX path fixed by 0013. Non-monitor behavior (associated:
+BSS DSConfig; unassociated: cur_channel) is unchanged.
+
+---
+--- a/drivers/staging/rtl8723cs/os_dep/linux/ioctl_linux.c
++++ b/drivers/staging/rtl8723cs/os_dep/linux/ioctl_linux.c
+@@ -1321,6 +1321,21 @@
+ 		wrqu->freq.e = 1;
+ 		wrqu->freq.i = pcur_bss->Configuration.DSConfig;
+ 
++	} else if (check_fwstate(pmlmepriv, WIFI_MONITOR_STATE) == _TRUE) {
++		/* pprescue 0016: in monitor state mlmeextpriv.cur_channel can be
++		 * stale (SIOCGIWFREQ then reports the registry default ch1 while
++		 * the RF actually sits on the last tuned channel - aireplay-ng
++		 * exits on its consistency check "wlan0 is on channel 1, but the
++		 * AP uses channel 3"). dvobj->oper_channel is updated by every
++		 * real set_channel_bwmode() tune, so it mirrors the actual RF
++		 * channel; fall back to cur_channel only when nothing was tuned. */
++		u8 rf_ch = rtw_get_oper_ch(padapter);
++
++		if (rf_ch == 0)
++			rf_ch = padapter->mlmeextpriv.cur_channel;
++		wrqu->freq.m = rtw_ch2freq(rf_ch) * 100000;
++		wrqu->freq.e = 1;
++		wrqu->freq.i = rf_ch;
+ 	} else {
+ 		wrqu->freq.m = rtw_ch2freq(padapter->mlmeextpriv.cur_channel) * 100000;
+ 		wrqu->freq.e = 1;
+-- 
+2.47.1

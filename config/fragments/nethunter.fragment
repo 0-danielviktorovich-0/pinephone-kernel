@@ -1,0 +1,119 @@
+# ============================================================
+# nethunter.fragment — Kali NetHunter-функционал для PinePhone (A64, mainline 6.18)
+# ============================================================
+# Источник функционала: begonia nethunter-full-fragment.conf (kbuild-31,
+# kali.org/docs/nethunter pages 2-9) — перенос проанализирован в
+# W12-begonia-to-pinephone-features-2026-12-01.md.
+# База: pmaports config-postmarketos-allwinner.aarch64 (linux 6.18.3).
+#
+# Политика значений: =y для USB-gadget-функций (атака возможна и из initramfs,
+# каждая функция — килобайты); =m для тяжёлых подсистем (Linux-хост: udev +
+# depmod + modprobe нативны, pmOS доставляет модули apk'ом).
+#
+# Символы сверены с Kconfig v6.18 (raw git.kernel.org). merge_config.sh при
+# несуществующем символе только предупреждает — после мерджа грепать итоговый
+# .config по всем строкам этого фрагмента (урок begonia: символ может молча
+# исчезнуть при rebase).
+# ============================================================
+
+# --- USB gadget-атаки (Kali page 7): HID-резинка, серийники, аудио/видео-фантом ---
+# В pmOS-стоке ВСЁ нижеперечисленное выключено (=n) при живом каркасе
+# (USB_CONFIGFS=y, MUSB_SUNXI=y, DUAL_ROLE=y) — включается строкой, патчей не нужно.
+# В begonia это потребовало вендорских правок init + F_HID из Kali-патчей; здесь сток.
+# HID gadget: /dev/hidgN — RubberDucky/BadUSB-класс
+CONFIG_USB_CONFIGFS_F_HID=y
+# generic serial bulk in/out (/dev/ttyGS*)
+CONFIG_USB_CONFIGFS_SERIAL=y
+# CDC OBEX серийный канал
+CONFIG_USB_CONFIGFS_OBEX=y
+# ttyGS* как консоль ядра (serial-кабель к атакуемому хосту)
+CONFIG_U_SERIAL_CONSOLE=y
+# виртуальная USB-аудиокарта 1.0
+CONFIG_USB_CONFIGFS_F_UAC1=y
+# виртуальная USB-аудиокарта 2.0
+CONFIG_USB_CONFIGFS_F_UAC2=y
+# эмуляция MIDI-устройства
+CONFIG_USB_CONFIGFS_F_MIDI=y
+# UVC-вебкам (фантомная камера)
+CONFIG_USB_CONFIGFS_F_UVC=y
+# printer-канал данных (raw-обмен с хостом)
+CONFIG_USB_CONFIGFS_F_PRINTER=y
+# loopback/sourcesink — тесты шины (chapter 9)
+CONFIG_USB_CONFIGFS_F_LB_SS=y
+# Уже в pmOS (=y): USB_CONFIGFS_{ACM,ECM,ECM_SUBSET,EEM,NCM,RNDIS,MASS_STORAGE,F_FS,F_TCM} —
+# NCM/ECM/RNDIS покрывают сетевые gadget-композиции (транспорт для USB-каналов).
+# Урок begonia НЕ переносить: в 4.14 USB-функции назывались USB_F_RNDIS и пр. —
+# на 6.18 включаются только CONFIGFS-строки выше, USB_F_* select'ятся сами.
+
+# --- mac80211 hwsim: виртуальные радио для тестов monitor/инъекций без железа ---
+CONFIG_MAC80211_HWSIM=m
+
+# --- Внешний WiFi: monitor+injection классы (Kali page 4, только in-tree 6.18) ---
+# Базу pmOS уже несёт: CFG80211=y, MAC80211=y, CFG80211_WEXT=y (WEXT критичен:
+# инъекция встроенного rtl8723cs идёт через iwconfig-путь), RFKILL=y, RT2X00=m,
+# RT2800USB=m (+RT33/35/53/55XX=y) — не выключать.
+# AR9271 — эталон monitor+injection (Alfa AWUS036NHA и пр.)
+CONFIG_ATH9K_HTC=m
+# Atheros AR9170
+CONFIG_CARL9170=m
+# Atheros AR6003/6004
+CONFIG_ATH6KL=m
+CONFIG_ATH6KL_USB=m
+# RTL8187/8187B
+CONFIG_RTL8187=m
+# rtlwifi-ветка USB (сам select'нет RTLWIFI/RTLWIFI_USB)
+CONFIG_RTL8192CU=m
+# universal RTL8xxx USB (8188CU/8192CU/8723AU...)
+CONFIG_RTL8XXXU=m
+# расширенная таблица VID/PID
+CONFIG_RTL8XXXU_UNTESTED=y
+# MediaTek MT7601 (мелкие донглы)
+CONFIG_MT7601U=m
+# ZyDAS ZD1211 (совсем старые донглы)
+CONFIG_ZD1211RW=m
+# Родительские vendor-пункты, выключенные в pmOS-стоке (без них дочерние не резолвятся):
+CONFIG_WLAN_VENDOR_MEDIATEK=y
+CONFIG_WLAN_VENDOR_ZYDAS=y
+# НЕ существует в 6.18 (проверено, НЕ переносить из begonia-фрагмента):
+#   USB_ZD1201 (драйвер удалён), USB_NET_RNDIS_WLAN (RNDIS deprecated, удалён;
+#   хост-режим жив как USB_NET_RNDIS_HOST — уже =m в pmOS).
+# Kali-патчи 4.14 (add-wifi-injection) НЕ нужны: mainline mac80211-драйверы
+# инжектят из коробки; патчи begonia чинили вендорский Android-стек.
+
+# --- BT-донглы (Kali page 3) ---
+# BT=m, BT_HCIBTUSB=m (+_BCM/_RTL), BT_HIDP/BNEP/RFCOMM — уже в pmOS.
+# виртуальный HCI (эмуляция донгла)
+CONFIG_BT_HCIVHCI=m
+# Broadcom BCM203x
+CONFIG_BT_HCIBCM203X=m
+# BPA-10x сниффер
+CONFIG_BT_HCIBPA10X=m
+# Digianswer BF-USB
+CONFIG_BT_HCIBFUSB=m
+
+# --- DPI-обходы (расширения Даниила, Zapret/GoodbyeDPI-класс): TTL/HL-манипуляция ---
+# В pmOS все три явно =n — включение даёт op-класс: сброс TTL до 64 на исходящих.
+CONFIG_IP_NF_TARGET_TTL=m
+CONFIG_IP6_NF_TARGET_HL=m
+CONFIG_NETFILTER_XT_TARGET_HL=m
+# уже =m в pmOS — строка дублирует, безвредна
+CONFIG_NETFILTER_XT_MATCH_MULTIPORT=m
+# зеркалирование пакетов (mirrored analysis)
+CONFIG_NETFILTER_XT_TARGET_TEE=m
+CONFIG_NETFILTER_XT_TARGET_HMARK=m
+# Транспорт для обходов уже в pmOS: TPROXY=m, NF_SOCKET_IPV4=y, XT_MATCH_U32/STRING=y,
+# NF_TABLES=m — не выключать.
+
+# --- NFS клиент+сервер (Kali page 8) ---
+# Клиент NFS_FS уже =m (V2/V3/V4/V4_1/V4_2 + FSCACHE=y) в pmOS. Сервер выключен:
+# NFSD_V3/V4 включаются дефолтом при NFSD=m
+CONFIG_NFSD=m
+
+# --- ИТОГ ПО БАЗЕ: какие begonia-строки НЕ переносить (см. W12 §7) ---
+# LOCALVERSION="-Svarog" (имя нашего begonia-ядра; у pmOS свой branding)
+# MODVERSIONS/MODULE_FORCE_* — ломает ABI pmOS-модулей
+# AUTOFS4_FS — удалён в 5.16; замена AUTOFS_FS уже =y в pmOS
+# CPU_FREQ_GOV_INTERACTIVE — удалён из mainline; SCHEDUTIL=y уже есть
+# CRYPTO_*_ARM64_CE (SHA1/SHA2/CRCT10DIF/CHACHA20/POLY1305/CURVE25519) — в 6.18
+#   этих символов больше нет (crypto-lib архитектура), ускорение включается само
+#   (AES/GHASH CE у pmOS уже =y, CHACHA20POLY1305=y)

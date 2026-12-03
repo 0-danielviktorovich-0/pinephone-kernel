@@ -1,0 +1,69 @@
+# ============================================================
+# carsenal-sdr.fragment — CARsenal (CAN) + SDR/DVB для PinePhone
+# ============================================================
+# Источник: begonia nethunter-full-fragment.conf (kbuild-31, Kali pages 5 и 9).
+# Тяжёлые подсистемы вынесены из nethunter.fragment: включать по потребности,
+# каждая тянет заметный кусок ядра/модулей.
+# Родители! В pmOS-стоке CAN=y и SDR/DVB выключены ЦЕЛИКОМ — сначала родитель.
+# Символы сверены с Kconfig v6.18. НЕ собирать этим фрагментом ядро автоматически
+# без прогонки грепа по итоговому .config.
+# ============================================================
+
+# --- CAN / CARsenal (Kali page 9) ---
+# родитель (в pmOS выключен)
+CONFIG_CAN=y
+# базовый сокет-протокол
+CONFIG_CAN_RAW=y
+# циклическая передача (управление каналами)
+CONFIG_CAN_BCM=y
+# маршрутизация между CAN-интерфейсами
+CONFIG_CAN_GW=y
+# ISO-TP (есть с 5.10; в 4.14 begonia не было — бонус)
+CONFIG_CAN_ISOTP=m
+# автомобильный протокол (грузовики/сельхозтехника)
+CONFIG_CAN_J1939=m
+# виртуальный CAN-интерфейс
+CONFIG_CAN_VCAN=m
+# CAN-туннель между netns (для контейнерных стендов)
+CONFIG_CAN_VXCAN=m
+# серийные адаптеры LAWICEL-протокола
+CONFIG_CAN_SLCAN=m
+# CAN_DEV / CAN_NETLINK / CAN_CALC_BITTIMING — default y при CAN=y, строк не требуют.
+# USB CAN-адаптеры (все in-tree; имя 6.18: бывший CAN_ESD_USB2 теперь CAN_ESD_USB):
+CONFIG_CAN_8DEV_USB=m
+CONFIG_CAN_EMS_USB=m
+# бывший CAN_ESD_USB2 (4.14-имя НЕ переносить)
+CONFIG_CAN_ESD_USB=m
+# новый драйвер (в 4.14 не было)
+CONFIG_CAN_ETAS_ES58X=m
+# candleLight — открытая прошивка, дешёвые адаптеры
+CONFIG_CAN_GS_USB=m
+CONFIG_CAN_KVASER_USB=m
+# PEAK PCAN-USB — классика CARsenal
+CONFIG_CAN_PEAK_USB=m
+# Microchip CAN BUS Analyzer
+CONFIG_CAN_MCBA_USB=m
+# Theobroma UCAN
+CONFIG_CAN_UCAN=m
+# НЕ существует с 4.17 (НЕ переносить): CAN_LEDS.
+# MCP2515 (SPI CAN) на PinePhone не включаем: наружного SPI у телефона нет,
+# через OTG SPI недоступен (нужен отдельный переходник-хост — тогда revisit).
+
+# --- SDR / DVB (Kali page 5) ---
+# родитель SDR (в pmOS выключен)
+CONFIG_MEDIA_SDR_SUPPORT=y
+# родитель DVB (в pmOS выключен)
+CONFIG_MEDIA_DIGITAL_TV_SUPPORT=y
+# уже =y в pmOS — строка дублирует, безвредна
+CONFIG_MEDIA_USB_SUPPORT=y
+CONFIG_USB_AIRSPY=m
+CONFIG_USB_HACKRF=m
+CONFIG_USB_MSI2500=m
+CONFIG_DVB_USB=m
+CONFIG_DVB_RTL2830=m
+CONFIG_DVB_RTL2832=m
+# RTL-SDR (RTL2832) — классика дешёвого SDR
+CONFIG_DVB_RTL2832_SDR=m
+CONFIG_DVB_SI2168=m
+CONFIG_DVB_ZD1301_DEMOD=m
+# MEDIA_SUBDRV_AUTOSELECT оставляем дефолт (=y) — тюнеры подтянутся к донглам.

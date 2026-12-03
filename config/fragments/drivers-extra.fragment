@@ -1,0 +1,49 @@
+# ============================================================
+# drivers-extra.fragment — расширенные драйверы внешних USB-устройств
+# ============================================================
+# Не NetHunter-специфика: полный набор USB-WiFi, USB-сеть, USB-serial.
+# Источник значений: begonia akame-drivers-fragment.conf / nethunter-full
+# (эталон akame-test), адаптирован под mainline 6.18 (символы сверены).
+# Родители WIFI/BT/USB-стека в pmOS уже включены — здесь только дельта.
+# ============================================================
+
+# --- rtw88 USB-семейство Realtek (in-tree; замена OOT-драйверов aircrack/rtl88xxau) ---
+# ВАЖНО: RTL8812AU (Alfa AWUS036ACH и пр.) поддержан ГЛАВНЫМ ДЕРЕВОМ с 6.13 —
+# больше НЕ нужен внешний aircrack-ng/rtl8812au модуль (в begonia он был OOT).
+# RTW88_8723CS — SDIO-вариант для ВСТРОЕННОГО wifi PinePhone (EXPERIMENTAL,
+# альтернатива staging rtl8723cs) — отдельно, осознанно, см. W12 §4.1.
+CONFIG_RTW88=m
+# 8812AU (AC1200, dual-band) — с 6.13
+CONFIG_RTW88_8812AU=m
+# 8811AU/8821AU — с 6.13
+CONFIG_RTW88_8821AU=m
+# 8814AU (AC1900 4x4)
+CONFIG_RTW88_8814AU=m
+# 8822BU
+CONFIG_RTW88_8822BU=m
+# 8822CU — с 6.3
+CONFIG_RTW88_8822CU=m
+# 8811CU/8821CU — с 6.3
+CONFIG_RTW88_8821CU=m
+# 8723DU — с 6.3
+CONFIG_RTW88_8723DU=m
+CONFIG_RTW88_DEBUG=y
+CONFIG_RTW88_DEBUGFS=y
+# Честное ограничение: rtw88 даёт надёжный RX-monitor; TX-инъекция на rtw88 —
+# ограничена/не гарантирована. Для полноценных атак — ath9k_htc (nethunter.fragment).
+
+# --- USB-сеть (донглы и модемы) ---
+# в pmOS выключен; нужен Huawei/новым модемам-донглам
+CONFIG_USB_NET_CDC_NCM=m
+# Уже =m в pmOS (не дублировать смыслом «включить»): USB_RTL8150/8152, AX88179_178A,
+# CDCETHER, RNDIS_HOST, QMI_WWAN, SMSC75XX/95XX, CDC_SUBSET.
+# НЕ существует в 6.18 (НЕ переносить): USB_NET_NET1080/ZAURUS/GL620A/PLUSB/KALMIA —
+# ряд legacy-драйверов вычищен; строк из akame-фрагмента по ним не давать.
+
+# --- USB-serial полный набор (консоли железа, GPS, ICD) ---
+CONFIG_USB_SERIAL_FTDI_SIO=m
+CONFIG_USB_SERIAL_SIMPLE=m
+CONFIG_USB_SERIAL_TI=m
+CONFIG_USB_SERIAL_GARMIN=m
+# Уже =m в pmOS: CH341, CP210X, OPTION (+WWAN). PL2303 в pmOS выключен (=n) —
+# при нужде добавить сюда CONFIG_USB_SERIAL_PL2303=m.

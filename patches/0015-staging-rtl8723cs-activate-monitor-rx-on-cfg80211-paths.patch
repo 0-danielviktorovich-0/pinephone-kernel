@@ -1,0 +1,133 @@
+From: pprescue forge <build@pprescue.local>
+Subject: [PATCH] staging: rtl8723cs: activate monitor RX on cfg80211-created monitor interface
+
+The nl80211 monitor interface (iw dev wlan0 interface add mon0 type
+monitor) was created RX-silent: rtw_cfg80211_add_monitor_if() only
+allocates and registers the ndev - it never touches the adapter's
+internal monitor state. The receive pipeline (recv_func()) dispatches
+frames into the monitor path only when WIFI_MONITOR_STATE is set, and
+that state is toggled exclusively by the WEXT path (SIOCSIWMODE ->
+rtw_set_802_11_infrastructure_mode(Ndis802_11Monitor) -> rtw_setopmode_cmd
+switching the HW port to _HW_STATE_MONITOR_). That is why TX injection
+through mon0 worked after 0013 while aireplay-ng on mon0 never even saw
+the AP beacon ("Waiting for beacon frame" -> "No such BSSID available"):
+no frames were routed into the monitor RX pipeline at all.
+
+Second gap: even when the state is active (WEXT or change-iface monitor),
+recv_frame_monitor() / rtw_recv_monitor() deliver every frame to
+padapter->pnetdev (wlan0) - the dedicated monitor ndev is never
+referenced by the RX path, so tcpdump -i mon0 stays empty regardless.
+
+Fix, mirroring the proven WEXT sequence:
+
+1. cfg80211_rtw_add_virtual_intf(): after a successful monitor ndev
+   creation run rtw_ps_deny(PS_DENY_MONITOR_MODE) +
+   LeaveAllPowerSaveMode() +
+   rtw_set_802_11_infrastructure_mode(Ndis802_11Monitor) +
+   rtw_setopmode_cmd(WAIT_ACK) + rtw_indicate_connect() - exactly what
+   rtw_wx_set_mode(IW_MODE_MONITOR) does. cfg80211_rtw_del_virtual_intf():
+   symmetric restore (infrastructure + ps_deny_cancel) BEFORE the ndev
+   unregisters, so monitor RX routing stops while the target ndev is
+   still valid. Same calls in the same nl80211 context as
+   cfg80211_rtw_change_iface(), which is proven working on-device.
+
+2. recv_frame_monitor() and rtw_recv_monitor(): when
+   pwdev_priv->pmon_ndev exists, deliver the monitor frames (and the
+   radiotap fill decision) to it; the primary ndev remains the fallback
+   for the WEXT / change-iface monitor modes.
+
+Note: like WEXT monitor mode, activating the monitor state disassociates
+a connected STA (single mlme state per adapter); deleting mon0 restores
+infrastructure mode and the STA can reconnect.
+
+---
+--- a/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
++++ b/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
+@@ -6530,8 +6530,23 @@
+ 	case NL80211_IFTYPE_MONITOR:
+ 		padapter = wiphy_to_adapter(wiphy); /* TODO: get ap iface ? */
+ 		ret = rtw_cfg80211_add_monitor_if(padapter, (char *)name, &ndev);
+-		if (ret == 0)
++		if (ret == 0) {
+ 			wdev = ndev->ieee80211_ptr;
++			/* pprescue 0015: the WEXT monitor path
++			 * (SIOCSIWMODE -> rtw_set_802_11_infrastructure_mode)
++			 * is what flips WIFI_MONITOR_STATE and switches the HW
++			 * port to _HW_STATE_MONITOR_; without it recv_func()
++			 * never routes frames into the monitor RX pipeline and
++			 * the nl80211-created ndev stays RX-silent. Run the
++			 * same sequence here, in the same context as
++			 * cfg80211_rtw_change_iface(). */
++			rtw_ps_deny(padapter, PS_DENY_MONITOR_MODE);
++			LeaveAllPowerSaveMode(padapter);
++			rtw_set_802_11_infrastructure_mode(padapter, Ndis802_11Monitor, 0);
++			rtw_setopmode_cmd(padapter, Ndis802_11Monitor, RTW_CMDF_WAIT_ACK);
++			if (check_fwstate(&padapter->mlmepriv, WIFI_MONITOR_STATE) == _TRUE)
++				rtw_indicate_connect(padapter);
++		}
+ 		break;
+ 
+ #if defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))
+@@ -6627,6 +6642,14 @@
+ 		pwdev_priv = adapter_wdev_data(adapter);
+ 
+ 		if (ndev == pwdev_priv->pmon_ndev) {
++			/* pprescue 0015: leave the monitor mlme/HW state taken
++			 * on the add path BEFORE the ndev disappears, so the
++			 * monitor RX routing stops while the target ndev is
++			 * still valid; same restore sequence as leaving WEXT
++			 * monitor mode. */
++			rtw_ps_deny_cancel(adapter, PS_DENY_MONITOR_MODE);
++			rtw_set_802_11_infrastructure_mode(adapter, Ndis802_11Infrastructure, 0);
++			rtw_setopmode_cmd(adapter, Ndis802_11Infrastructure, RTW_CMDF_WAIT_ACK);
+ 			/* pprescue monitor-iface fix: same wiphy-mutex
+ 			 * self-deadlock class as the add path; the
+ 			 * NETDEV_UNREGISTER notifier must not re-lock. */
+--- a/drivers/staging/rtl8723cs/core/rtw_recv.c
++++ b/drivers/staging/rtl8723cs/core/rtw_recv.c
+@@ -3866,10 +3866,17 @@
+ #ifdef CONFIG_WIFI_MONITOR
+ 	struct net_device *ndev = padapter->pnetdev;
+ 	_pkt *pskb = NULL;
++	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
+ 
+ 	if (rframe == NULL)
+ 		goto exit;
+ 
++	/* pprescue 0015: a dedicated nl80211 monitor ndev (mon0) takes the
++	 * monitor RX when it exists; the primary ndev remains the fallback
++	 * for the WEXT / change-iface monitor modes. */
++	if (pwdev_priv->pmon_ndev)
++		ndev = pwdev_priv->pmon_ndev;
++
+ 	/* read skb information from recv frame */
+ 	pskb = rframe->u.hdr.pkt;
+ 	pskb->len = rframe->u.hdr.len;
+--- a/drivers/staging/rtl8723cs/os_dep/linux/recv_linux.c
++++ b/drivers/staging/rtl8723cs/os_dep/linux/recv_linux.c
+@@ -650,7 +650,14 @@
+ {
+ 	int ret = _FAIL;
+ 	_pkt *skb;
++	struct net_device *mon_ndev = padapter->pnetdev;
++	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
+ 
++	/* pprescue 0015: mirror recv_frame_monitor() - deliver to the
++	 * dedicated nl80211 monitor ndev when present, primary otherwise. */
++	if (pwdev_priv->pmon_ndev)
++		mon_ndev = pwdev_priv->pmon_ndev;
++
+ 	skb = precv_frame->u.hdr.pkt;
+ 	if (skb == NULL) {
+ 		RTW_INFO("%s :skb==NULL something wrong!!!!\n", __func__);
+@@ -665,7 +672,7 @@
+ 	skb->protocol = htons(0x0019); /* ETH_P_80211_RAW */
+ 
+ 	/* send to kernel */
+-	rtw_netif_rx(padapter->pnetdev, skb);
++	rtw_netif_rx(mon_ndev, skb);
+ 
+ 	/* pointers to NULL before rtw_free_recvframe() */
+ 	precv_frame->u.hdr.pkt = NULL;
+-- 
+2.47.1
