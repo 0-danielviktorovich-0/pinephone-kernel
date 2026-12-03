@@ -4,7 +4,7 @@ _flavor=postmarketos-allwinner
 _config="config-$_flavor.$CARCH"
 pkgname=linux-$_flavor
 pkgver=6.18.3_git20260105
-pkgrel=10
+pkgrel=13
 _tag="orange-pi-6.18-20260105-0049"
 pkgdesc="Kernel fork with Pine64 patches (megi's tree, slightly patched)"
 arch="aarch64 armv7"
@@ -26,6 +26,7 @@ makedepends="
 	perl
 	rsync
 	zstd
+	xz
 	bash
 	"
 options="!strip !check !tracedeps
@@ -52,6 +53,8 @@ source="$pkgname-$_tag.tar.gz::https://github.com/Arnavion/linux/archive/refs/ta
 	0015-staging-rtl8723cs-activate-monitor-rx-on-cfg80211-paths.patch
 	0016-staging-rtl8723cs-get-freq-reports-rf-channel-in-monitor.patch
 	0017-staging-rtl8723cs-nl80211-monitor-carrier.patch
+	0018-typec-anx7688-vbus-in-hold.patch
+	0019-arm64-dts-allwinner-a64-pinephone-add-ramoops-pstore-crashlog.patch
 	"
 builddir="$srcdir/linux-$_tag"
 
@@ -80,7 +83,7 @@ build() {
 	# busybox `date -d`, which cannot parse this format -> gen_init_cpio falls
 	# back to time(NULL); full pinning would require patching kernel sources).
 	make ARCH="$_carch" LLVM=1 \
-		KBUILD_BUILD_VERSION="10-pprescue7" \
+		KBUILD_BUILD_VERSION="13-pprescue10" \
 		KBUILD_BUILD_HOST="build" \
 		KBUILD_BUILD_TIMESTAMP="Thu May 28 15:06:28 UTC 2026" \
 		CFLAGS_MODULE=-fno-pic \
@@ -100,7 +103,7 @@ package() {
 }
 sha512sums="
 3f291658f6e9183d4a7c56c96bd6b6c84f16c3ce96c023a78b80695d90e029de53a19126b34cd770d72fc67204d59bb0f16c9a1a87876cdaa4d5d21f18dc6c49  linux-postmarketos-allwinner-orange-pi-6.18-20260105-0049.tar.gz
-d636ee164fda1a792c2035215ff2279dcbfa2512d7fadc9623839527a8dc4b69671af7250224d2c6b93ebc3d6f61f32f721521ee710dcd1b57453ddb07390421  config-postmarketos-allwinner.aarch64
+89a60d6a18ea5089c28496006b3b823a62ec9983febe8084ed95096fef62cb6c88573282dc3b0d1a09e181a1db732de7cee829685fced83982100d1185b50549  config-postmarketos-allwinner.aarch64
 f12b53ed42811fc7fa90d7efda9372bb2e10c649f433b4eca2a9c2c7e9dc0b3e82450c3c94e18fcf287199d8aa4a5358daf005fbbaf363bdea9ad215a12241ec  config-postmarketos-allwinner.armv7
 5ee446b124ae551fab659fe51e4bf9a617218f464398ed899bb438c469e93bacc248b1a6d3936ac36ba812971170696765117f2b619fdd37e5ff21b46f01bde9  0001-dts-add-dontbeevil-pinephone-devkit.patch
 ffb0e0b553eeb2a8b0db6302ad524aee80b4c8141d6becb4d614689b5f2fd1a07ba0df6d2ceec73634f3cc66e581013b44deb7c0df79afc1a9e5fa4bf9e56fec  0002-dts-add-pinetab-dev-old-display-panel.patch
@@ -119,4 +122,6 @@ f4fa70bff58853a7a3e84442087aeedc8e9877d9077a2d4b8699a97ed20ab2fdedaf63e8bf42af28
 770f4fb797320352dd394397bdfe4ea2cf57e9e91c6015fb6ae2506a7aed1c03be566eaac1832282bb25d27dd84c62020364c71d5edad2b45872143ee766ae03  0015-staging-rtl8723cs-activate-monitor-rx-on-cfg80211-paths.patch
 472e55d1b667aded6e3c751b0ade010f5effdb8697c6e27170dfd062528fdfa784b93bce3ac6e9573ada0cecd7649f66153689cfbe2b6fce2b5534a5ce2ec9d2  0016-staging-rtl8723cs-get-freq-reports-rf-channel-in-monitor.patch
 28abafc4b9d0d83f338677718eaf5b0f71a6e9543e5b996b8af5362f350a0b93a1ac487209bd52920b7366e2e98be8a21b7e72344fd714c4ac76ab23ba896b85  0017-staging-rtl8723cs-nl80211-monitor-carrier.patch
+ffd0cf7c89456d7a6e2650dbadb377e44ef61bcb87eb4c54176365fac0919bed70568162467741cd0750cf907f628fbd43b5d769649e60e14b09cbaa0626d07d  0018-typec-anx7688-vbus-in-hold.patch
+fd78c09d3efacbd343aff6bfea91ce4ee6c3ee067ab1ab4e7bb13d609b74ddba8c8dbddd70a530b1e01aeddc7e4e46996d43941cc7adab52dad9dfe0d3c92f86  0019-arm64-dts-allwinner-a64-pinephone-add-ramoops-pstore-crashlog.patch
 "

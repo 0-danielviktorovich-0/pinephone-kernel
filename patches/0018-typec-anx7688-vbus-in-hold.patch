@@ -1,0 +1,246 @@
+--- a/drivers/usb/typec/anx7688.c	2026-01-05 07:59:42
++++ b/drivers/usb/typec/anx7688.c	2026-12-03 19:09:30
+@@ -58,6 +58,27 @@
+ 
+ #define DISABLE_OCM 0
+ 
++/*
++ * Charging stability knobs ("honest hold", see pmaports patch 0018):
++ *
++ * - CABLEDET_DISCONNECT_MS: a disconnect must be confirmed by cabledet
++ *   staying low this long (asymmetric debounce). Short glitches of the
++ *   cabledet line (bad connector contact, voltage sag when the input
++ *   current limit kicks in on a weak source) must not tear down the
++ *   charge path and re-run the 3s connect deadline - that feedback loop
++ *   is the observed 1500<->500mA vbus_in oscillation.
++ * - RECONNECT_RESET_MS: a reconnection after the cable has been out at
++ *   least this long counts as a genuine cable swap and releases the
++ *   charge hold. Bounces shorter than this do not.
++ * - HOLD_THRESHOLD: consecutive quick reconnect cycles (or HARD_RSTs)
++ *   after which charging is held at HOLD_CURRENT_LIMIT until a genuine
++ *   cable swap, instead of oscillating forever.
++ */
++#define ANX7688_CABLEDET_DISCONNECT_MS	300
++#define ANX7688_RECONNECT_RESET_MS	10000
++#define ANX7688_HOLD_THRESHOLD		3
++#define ANX7688_HOLD_CURRENT_LIMIT	500
++
+ /* firmware regs */
+ 
+ #define ANX7688_REG_VBUS_OFF_DELAY_TIME 0x22
+@@ -211,6 +232,15 @@
+ 	int pd_current_limit; // mA
+ 	ktime_t current_update_deadline;
+ 
++	/* charging stability state (patch 0018) */
++	ktime_t cabledet_low_since; // cabledet first seen low while connected
++	ktime_t offline_since; // time of the last confirmed offline
++	ktime_t last_hard_rst; // last HARD_RST seen from the OCM
++	unsigned offline_count; // quick reconnect cycles since the last genuine unplug
++	unsigned hard_rst_count; // HARD_RSTs in the current burst
++	bool charge_hold; // hold charging at a safe 500 mA instead of oscillating
++	bool pd_stale; // PD contract lost to HARD_RST and not renegotiated since
++
+ 	struct typec_port *port;
+ 	struct typec_partner *partner;
+ 	struct usb_pd_identity partner_identity;
+@@ -557,6 +587,42 @@
+ 	// set up the current limit accordingly
+ 	anx7688->current_update_deadline = ktime_add_ms(ktime_get(), 3000);
+ 
++	/*
++	 * Reconnect-cycle accounting: a reconnection shortly after an
++	 * offline is almost certainly the same bouncing source, not a
++	 * cable swap. Count the cycles; after HOLD_THRESHOLD of them hold
++	 * charging at a safe 500 mA instead of letting the
++	 * disconnect -> 3s silence -> re-enable loop run forever. Only a
++	 * genuine cable swap (cable out for RECONNECT_RESET_MS or longer)
++	 * releases the hold and resets the counters.
++	 */
++	{
++		ktime_t now = ktime_get();
++
++		if (anx7688->offline_since &&
++		    ktime_ms_delta(now, anx7688->offline_since) <
++			    ANX7688_RECONNECT_RESET_MS) {
++			anx7688->offline_count++;
++
++			if (anx7688->offline_count >= ANX7688_HOLD_THRESHOLD) {
++				if (!anx7688->charge_hold)
++					dev_warn(anx7688->dev,
++						 "%u charge cycles in quick succession, holding current limit at %d mA until cable is physically reconnected\n",
++						 anx7688->offline_count,
++						 ANX7688_HOLD_CURRENT_LIMIT);
++				anx7688->charge_hold = true;
++			}
++		} else {
++			if (anx7688->charge_hold)
++				dev_info(anx7688->dev,
++					 "cable physically reconnected, charge hold released\n");
++
++			anx7688->charge_hold = false;
++			anx7688->offline_count = 0;
++			anx7688->hard_rst_count = 0;
++		}
++	}
++
+ 	set_bit(ANX7688_F_CONNECTED, anx7688->flags);
+ 	return 0;
+ 
+@@ -591,6 +657,10 @@
+ 
+ 	anx7688->current_update_deadline = 0;
+ 
++	/* remember when we went offline, for reconnect-cycle accounting */
++	anx7688->offline_since = ktime_get();
++	anx7688->cabledet_low_since = 0;
++
+ 	anx7688_set_hdmi_hpd(anx7688, 0);
+ 
+ 	if (anx7688->vconn_on) {
+@@ -647,10 +717,42 @@
+ 	connected = test_bit(ANX7688_F_CONNECTED, anx7688->flags);
+ 	cabledet = gpiod_get_value(anx7688->gpio_cabledet);
+ 
+-	if (cabledet && !connected)
++	if (cabledet && !connected) {
++		anx7688->cabledet_low_since = 0;
+ 		anx7688_connect(anx7688);
+-	else if (!cabledet && connected)
++	} else if (!cabledet && connected) {
++		/*
++		 * Asymmetric debounce: while connect stays immediate,
++		 * a disconnect must be confirmed by cabledet staying low
++		 * for ANX7688_CABLEDET_DISCONNECT_MS. A glitch of the
++		 * cabledet line used to run a full disconnect/reconnect
++		 * cycle (ONLINE=0, 500mA, 3s deadline, re-enable), which
++		 * both interrupts charging and feeds the oscillation on
++		 * weak sources.
++		 */
++		ktime_t now = ktime_get();
++
++		if (!anx7688->cabledet_low_since)
++			anx7688->cabledet_low_since = now;
++
++		if (ktime_ms_delta(now, anx7688->cabledet_low_since) <
++		    ANX7688_CABLEDET_DISCONNECT_MS) {
++			/* not confirmed yet; the 1s watchdog alone is too
++			 * coarse, so recheck soon. A bounce back high is
++			 * still caught here value-wise, and clears the
++			 * confirmation below. */
++			schedule_delayed_work(&anx7688->work,
++					      msecs_to_jiffies(50));
++			return;
++		}
++
++		anx7688->cabledet_low_since = 0;
+ 		anx7688_disconnect(anx7688);
++	} else {
++		/* cabledet high again (or already disconnected): the low
++		 * was a glitch, restart the confirmation window */
++		anx7688->cabledet_low_since = 0;
++	}
+ }
+ 
+ static irqreturn_t anx7688_irq_plug_handler(int irq, void *data)
+@@ -746,6 +848,7 @@
+ 
+ 		/* the partner is PD capable */
+ 		anx7688->pd_capable = true;
++		anx7688->pd_stale = false;
+ 
+ 		for (i = 0; i < len / 4; i++) {
+ 			pdo = le32_to_cpu(pdos[i]);
+@@ -905,8 +1008,45 @@
+ 		break;
+ 
+ 	case ANX7688_OCM_MSG_HARD_RST:
++		/*
++		 * Repeated hard resets from a bored/flaky source are
++		 * another way into the same charging oscillation; count
++		 * them like reconnect cycles, regardless of whether a PD
++		 * contract was up (the OCM also hard-resets on plain
++		 * USB sources - "idiot firmware is bored").
++		 */
++		{
++			ktime_t now = ktime_get();
++
++			if (anx7688->last_hard_rst &&
++			    ktime_ms_delta(now, anx7688->last_hard_rst) >
++				    ANX7688_RECONNECT_RESET_MS)
++				anx7688->hard_rst_count = 0;
++			anx7688->last_hard_rst = now;
++			anx7688->hard_rst_count++;
++
++			if (anx7688->hard_rst_count >= ANX7688_HOLD_THRESHOLD) {
++				if (!anx7688->charge_hold)
++					dev_warn(anx7688->dev,
++						 "%u HARD_RSTs in a row, holding current limit at %d mA until cable is physically reconnected\n",
++						 anx7688->hard_rst_count,
++						 ANX7688_HOLD_CURRENT_LIMIT);
++				anx7688->charge_hold = true;
++			}
++		}
++
+ 		if (anx7688->pd_capable) {
+ 			dev_info(anx7688->dev, "received HARD_RST\n");
++
++			/*
++			 * The PD contract just died. pd_current_limit still
++			 * reflects what the source promised before the
++			 * reset; re-enabling ONLINE with it would draw the
++			 * old limit from a source that already collapsed.
++			 * Treat PD as stale until the source renegotiates
++			 * (new SRC_CAP).
++			 */
++			anx7688->pd_stale = true;
+ 
+ 			// stop drawing power from VBUS
+ 			psy_val.intval = 0;
+@@ -920,7 +1060,9 @@
+ 			// wait till the dust settles
+ 			anx7688->current_update_deadline = ktime_add_ms(ktime_get(), 3000);
+ 		} else {
+-			dev_dbg(anx7688->dev, "received HARD_RST, idiot firmware is bored\n");
++			dev_info(anx7688->dev,
++				 "received HARD_RST, idiot firmware is bored (%u in a row)\n",
++				 anx7688->hard_rst_count);
+ 		}
+ 
+ 		break;
+@@ -1788,6 +1930,19 @@
+ 	struct device *dev = anx7688->dev;
+ 	int pwr_mode, ret, current_limit = 0;
+ 
++	if (anx7688->pd_capable && anx7688->pd_stale) {
++		/*
++		 * HARD_RST happened and the source never renegotiated:
++		 * pd_current_limit is stale, don't bring the power path
++		 * online with it. Fall back to the BC1.2-determined
++		 * limit instead.
++		 */
++		dev_warn(anx7688->dev,
++			 "PD contract stale after HARD_RST, falling back to BC1.2 current limit\n");
++		anx7688->pd_capable = false;
++		anx7688->pd_current_limit = 0;
++	}
++
+ 	if (anx7688->pd_capable) {
+ 		pwr_mode = TYPEC_PWR_MODE_PD;
+ 	} else if (cc_status < 0) {
+@@ -1807,6 +1962,15 @@
+ 	else if (pwr_mode == TYPEC_PWR_MODE_PD)
+ 		current_limit = anx7688->pd_current_limit;
+ 
++	if (anx7688->charge_hold &&
++	    current_limit > ANX7688_HOLD_CURRENT_LIMIT) {
++		dev_warn(anx7688->dev,
++			 "charge hold active, capping current limit at %d mA (was %dmA)\n",
++			 ANX7688_HOLD_CURRENT_LIMIT, current_limit);
++		current_limit = ANX7688_HOLD_CURRENT_LIMIT;
++		pwr_mode = TYPEC_PWR_MODE_USB;
++	}
++
+ 	anx7688->input_current_limit = current_limit;
+ 
+ 	dev_info(anx7688->dev, "updating power mode to %s, current limit %dmA (0 => BC1.2)\n",

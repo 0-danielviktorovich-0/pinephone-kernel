@@ -44,7 +44,10 @@ CONFIG_VSOCKETS_DIAG=m
 
 # --- Шедулеры/конгешн: BFQ + BBR (begonia-стандарт под мобильные сети и SD) ---
 # активировать рантаймом: echo bfq > /sys/block/.../scheduler
-CONFIG_IOSCHED_BFQ=m
+# N10: =y (встроен), не =m — дефолтный elevator=bfq задаётся bootargs'ом
+# (device-pine64-pinephone/uboot-script.cmd), а mmcblk2 регистрируется до
+# загрузки модулей из rootfs: при =m параметр к очереди не применяется.
+CONFIG_IOSCHED_BFQ=y
 CONFIG_TCP_CONG_ADVANCED=y
 # активировать рантаймом: sysctl net.ipv4.tcp_congestion_control=bbr
 CONFIG_TCP_CONG_BBR=m
@@ -63,4 +66,7 @@ CONFIG_TCP_CONG_BBR=m
 # ANDROID_BINDER/BINDERFS/ASHMEM-«дельты» (pmOS уже несёт BINDER_IPC=y для Waydroid)
 # CPU_FREQ_GOV_INTERACTIVE, MTK_* (EEM/GED/FPSGO/WALT/PTPOD...), PN553 NFC, Pox-фичи,
 # KSU/SUSFS (рут есть в самой ОС), WALT, QCOM-стек.
-# MODVERSIONS/MODULE_FORCE_LOAD/UNLOAD — НЕ включать: сломает ABI pmOS-модулей.
+# MODVERSIONS/UNLOAD — НЕ включать: сломает ABI pmOS-модулей.
+# MODULE_FORCE_LOAD: решение директивы владельца 03.12 (Сварог-базлайн) —
+# ВКЛЮЧИТЬ (урок begonia «не выключать»); ABI не трогает, разрешает только
+# modprobe -f. Строка переехала в svarog-baseline.fragment.

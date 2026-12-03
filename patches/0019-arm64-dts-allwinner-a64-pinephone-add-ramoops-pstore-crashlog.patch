@@ -1,0 +1,76 @@
+From: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+Subject: [PATCH 0019] arm64: dts: allwinner: a64-pinephone: add ramoops
+ pstore crashlog reservation
+
+Сварог-базлайн (директива владельца 03.12): «падение = сначала логи» —
+форензика паник приоритетнее стелса. CONFIG_PSTORE=y + PSTORE_RAM=m
+уже включены (linux-os.fragment, ядро №2), но ramoops не работал:
+ни один PinePhone DTB не резервировал память под pstore (фальсификатор
+W12 подтверждён: /proc/device-tree/reserved-memory отсутствует,
+/sys/fs/pstore пуст на r11).
+
+Резервируем 1 МиБ @ 0x61000000 в sun50i-a64-pinephone.dtsi (общий
+для 1.0/1.1/1.2/1.2b):
+
+- адрес 0x61000000: выше зоны загрузки u-boot (0x40000000-0x50000000:
+  kernel/fdt/ramdisk load addresses, ramdisk до ~0x58000000 на
+  жирных initramfs) и ниже CMA/верхушки DRAM; на живом телефоне
+  /proc/iomem показывает 0x40000000-0xffffffff сплошным System RAM —
+  прошивка ничего в DRAM не резервирует (BL31 A64 живёт в SRAM);
+- паритет адреса с проверенным патчем Sxmo/Mobian (Andrey Skvortsov,
+  linux-arm-kernel 2023-07) — адрес обкатан на A64/PinePhone;
+- record-size 0x20000 (дмесг-записи падений), console-size 0x40000
+  (консольный лог), pmsg-size 0x20000 (/dev/pmsg0);
+- ftrace-зона не выделена: CONFIG_PSTORE_FTRACE=n — осознанно, как в
+  begonia-эталоне (svarog_ultimate_defconfig: PSTORE_FTRACE остался
+  «видим, default n»); в отличие от Sxmo-патча (ftrace-size 0x20000)
+  зона не отдаётся под мёртвый бэкофф;
+- ecc-size 16 — защита битых ячеек DRAM после паники.
+
+Отличие от апстрим-прецедента: без no-map (как в оригинале; ramoops
+использует memremap, линейная карта региона не мешает). После падения
+логи читаются со следующей загрузки в /sys/fs/pstore/
+(console-ramoops-0, dmesg-ramoops-0, pmsg-ramoops-0).
+
+Signed-off-by: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+---
+ arch/arm64/boot/dts/allwinner/sun50i-a64-pinephone.dtsi | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+--- a/arch/arm64/boot/dts/allwinner/sun50i-a64-pinephone.dtsi	2026-01-05 07:59:42
++++ b/arch/arm64/boot/dts/allwinner/sun50i-a64-pinephone.dtsi	2026-12-03 21:30:00
+@@ -20,6 +20,31 @@
+ 		serial0 = &uart0;
+ 	};
+ 
++	/*
++	 * Reserved memory for pstore/ramoops (crashlog survives reboot):
++	 * 1 MiB at 0x61000000 - above the u-boot scratch/loading zone
++	 * (0x40000000-0x50000000: kernel/fdt/ramdisk load addresses) and
++	 * below typical CMA/top usage. Sizes: dmesg records 128K, console
++	 * 256K, pmsg 128K; ftrace zone off (CONFIG_PSTORE_FTRACE=n),
++	 * ecc 16 bytes per record.
++	 * Address parity with the Sxmo/Mobian PinePhone pstore patch
++	 * (Andrey Skvortsov, linux-arm-kernel 2023-07) - proven free on A64.
++	 */
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		pstore_mem: ramoops@61000000 {
++			compatible = "ramoops";
++			reg = <0x61000000 0x100000>;
++			record-size = <0x20000>;
++			console-size = <0x40000>;
++			pmsg-size = <0x20000>;
++			ecc-size = <16>;
++		};
++	};
++
+ 	backlight: backlight {
+ 		compatible = "pwm-backlight";
+ 		pwms = <&r_pwm 0 50000 PWM_POLARITY_INVERTED>;
+-- 
+2.51.0
+

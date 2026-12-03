@@ -1,0 +1,92 @@
+# ============================================================
+# svarog-baseline.fragment — Сварог-базлайн: принципы begonia №28
+# ============================================================
+# Директива владельца 03.12 (SVAROG-BASELINE-DIRECTIVE.md): «падение =
+# сначала логи» — форензика и отладка приоритетнее стелс-логики NetHunter.
+# Источники: begonia svarog_ultimate_defconfig №28 (VERIFIED) + платформенные
+# доки our-mobile-platform (03/10/11/12/13/29/44/45/47/50/51).
+#
+# Часть чеклиста уже включена через linux-os.fragment с ядра №2 (PSTORE-
+# стек, KPROBES, FTRACE-стек, DEBUG_FS, DYNAMIC_DEBUG, BFQ) — здесь эти
+# символы зафиксированы КАК ПИНЫ: merge-gate.py проверяет каждую CONFIG-
+# строку фрагмента в резолвнутом .config, т.е. базлайн защищён от регресса
+# при смене базы pmOS.
+#
+# НОВОЕ относительно r11: IKHEADERS, MODULE_FORCE_LOAD, FORTIFY_SOURCE,
+# SECURITY_LANDLOCK, KGDB (+kgdboc).
+# Родительский DTS-резерв для ramoops — патч 0019 (без него PSTORE_RAM
+# мёртвый код, фальсификатор W12).
+# ============================================================
+
+# --- Форензика паник: pstore/ramoops-стек (пин; включено linux-os.fragment) ---
+# Урок begonia: ramoops поймал скрытую панику #19, невидимую иначе.
+# Работает с ядра №9: DTS-резерв ramoops@0x61000000 — патч 0019.
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=m
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
+# PSTORE_FTRACE осознанно НЕ включаем — как в begonia-эталоне (видим, default n):
+# непрерывная запись ftrace-кольца в RAM; зона в DTS не выделяется (патч 0019).
+
+# --- Динамическая трассировка / RE (пины; включено linux-os.fragment) ---
+# KPROBE_EVENTS тянет KRETPROBES; UPROBE_EVENTS уже =y в pmOS.
+CONFIG_KPROBES=y
+CONFIG_KPROBE_EVENTS=y
+# ftrace-стек: FUNCTION_TRACER тянет FUNCTION_GRAPH_TRACER+DYNAMIC_FTRACE.
+CONFIG_FTRACE=y
+CONFIG_FUNCTION_TRACER=y
+CONFIG_DYNAMIC_FTRACE=y
+
+# --- Видимость отладки (пины; включено linux-os.fragment) ---
+CONFIG_DEBUG_FS=y
+# pr_debug-тумблеры (/sys/kernel/debug/dynamic_debug/control), +~2% текста.
+CONFIG_DYNAMIC_DEBUG=y
+
+# --- IKHEADERS=m — НОВОЕ (чеклист директивы) ---
+# /proc/kheaders.tar.gz: исходники+заголовки сборки ядра внутри ядра —
+# компиляция BPF/kprobe-модулей на месте (агенты RE на телефоне без репо).
+# =m: 10-15 МБ тарболл не держим в resident-памяти, монтируется по запросу.
+CONFIG_IKHEADERS=m
+
+# --- MODULE_FORCE_LOAD=y — НОВОЕ, урок begonia «не выключать» ---
+# Чеклист директивы: MODULE_FORCE_LOAD не выключать. Раньше W12 требовал
+# НЕ включать (страх за ABI pmOS-модулей), но это путаница с MODVERSIONS:
+# FORCE_LOAD лишь разрешает modprobe -f (обход vermagic/сигнатурных чеков
+# при загрузке), сам ABI модулей не меняет. Для рескью/пентест-стека
+# (форс-загрузка OOT-модулей без точного vermagic) — нужен.
+CONFIG_MODULE_FORCE_LOAD=y
+
+# --- FORTIFY_SOURCE=y — НОВОЕ, урок begonia адаптирован ---
+# В begonia FORTIFY был =y, но clang 4.14 сломал сборку (LLVM 50322/41459,
+# исправлено к clang 12/13). Здесь clang 22 — гвард пройдёт: включаем.
+# Харденинг копи/мем сеттеров; платформа: doc 50 (reduce-поверхность).
+CONFIG_FORTIFY_SOURCE=y
+
+# --- SECURITY_LANDLOCK=y — НОВОЕ, платформа doc 03 (zero-trust) ---
+# «Landlock and/or other LSM policy»: несукцесс-сандбоксинг процессов
+# без демонов и профилей; с AppArmor=y (уже есть) закрывает LSM-слой платформы.
+CONFIG_SECURITY_LANDLOCK=y
+
+# --- BFQ (пины; включено linux-os.fragment) ---
+# Активация рантаймом: echo bfq > /sys/block/mmcblk?/queue/scheduler.
+# N10: пин поднят m->y — дефолтный elevator=bfq из bootargs применим
+# только к встроенному шедулеру (mmcblk2 регистрируется до modprobe).
+CONFIG_IOSCHED_BFQ=y
+CONFIG_BFQ_GROUP_IOSCHED=y
+
+# --- KGDB=y + kgdboc — НОВОЕ (опционально по чеклисту, включаем) ---
+# Ядерный отладчик по UART (PinePhone: отладочная плата/pogo-пины) —
+# последний рубеж, когда телефон жив только до падения. Инертен до
+# параметра kgdboc=; в рантайме не мешает. Нужен DEBUG_KERNEL=y (умбрелла-
+# переключатель видимости отладочных опций, сам ничего не включает) —
+# в pmOS-базе он не задан, иначе KGDB молча не резолвится (поймано
+# merge-gate'ом 03.12). HAVE_ARCH_KGDB/SERIAL_CORE_CONSOLE/VT в базе =y.
+CONFIG_DEBUG_KERNEL=y
+CONFIG_KGDB=y
+CONFIG_KGDB_SERIAL_CONSOLE=y
+
+# --- AF_PACKET (пин; уже в pmOS-базе) ---
+# База пентест-стека (aireplay/scapy/raw-сокеты); пин от регресса.
+# Не писать в комментарии литерал "CONFIG_PACKET=y": merge_config.sh grep'ует
+# по слову и мутит предупреждения (урок 03.12).
+CONFIG_PACKET=y
