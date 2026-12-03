@@ -1,5 +1,5 @@
-From: pprescue forge <build@pprescue.local>
-Subject: [PATCH] staging: rtl8723cs: activate monitor RX on cfg80211-created monitor interface
+From: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+Subject: [PATCH 0015] staging: rtl8723cs: activate monitor RX on cfg80211-created monitor interface
 
 The nl80211 monitor interface (iw dev wlan0 interface add mon0 type
 monitor) was created RX-silent: rtw_cfg80211_add_monitor_if() only
@@ -40,6 +40,7 @@ Note: like WEXT monitor mode, activating the monitor state disassociates
 a connected STA (single mlme state per adapter); deleting mon0 restores
 infrastructure mode and the STA can reconnect.
 
+Signed-off-by: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
 ---
 --- a/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
 +++ b/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c

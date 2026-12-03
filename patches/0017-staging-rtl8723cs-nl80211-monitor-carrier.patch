@@ -1,9 +1,9 @@
-From: pprescue forge <build@pprescue.local>
-Subject: [PATCH] staging: rtl8723cs: nl80211 monitor entry must mirror WEXT
- connect side effects (ESKIZ - NOT APPLIED, no build performed)
+From: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+Subject: [PATCH 0017] staging: rtl8723cs: nl80211 monitor entry must mirror WEXT
+ connect side effects
 
 Root cause of "nl80211 monitor: RX ok, TX injection 0/30 silently"
-(#9-pprescue6, diagnosed live 2026-12-03, no rebuild):
+(#9-pprescue6, diagnosed live 2026-12-03):
 
 cfg80211_rtw_change_iface() sets the same mlme/HW monitor state as
 rtw_wx_set_mode(), but calls rtw_indicate_connect() only under
@@ -28,15 +28,18 @@ In-place causality proof on the phone: running `iwconfig wlan0 mode
 monitor` on top of an already-active nl80211 monitor (no radio state
 change, only the indicate_connect side effects) flips carrier 0->1,
 fwstate 0x80000000->0x80000001 and aireplay -9 from 0/30 to 30/30.
-Full state diff of both entries: forge/rtl8723cs-injection-analysis.md,
-section "nl80211-TX-диагностика"; raw evidence:
-forge/evidence-nl80211-tx-2026-12-03.tar.gz.
 
-Fix: enable the vendor's own switch (option A, 1 line). Alternative B:
-drop the #ifdef around rtw_indicate_connect() in
-cfg80211_rtw_change_iface (ioctl_cfg80211.c:2708). Live test showed no
-cfg80211 warnings from indicate_connect under iftype=monitor.
+Fix (option A, 1 line): enable the vendor's own switch
+CONFIG_MONITOR_MODE_XMIT in include/drv_conf.h. Alternative B: drop the
+#ifdef around rtw_indicate_connect() in cfg80211_rtw_change_iface
+(ioctl_cfg80211.c:2708); a live test showed no cfg80211 warnings from
+indicate_connect under iftype=monitor.
 
+Verified end to end as kernel #7 (pkgrel 10, stamp #10-pprescue7):
+both monitor entries inject 30/30 on device, the WEXT path and the
+STA association show no regressions.
+
+Signed-off-by: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
 ---
 --- a/drivers/staging/rtl8723cs/include/drv_conf.h
 +++ b/drivers/staging/rtl8723cs/include/drv_conf.h

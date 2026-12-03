@@ -1,5 +1,5 @@
-From: pprescue forge <build@pprescue.local>
-Subject: [PATCH] staging: rtl8723cs: SIOCGIWFREQ reports the actual RF channel in monitor state
+From: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+Subject: [PATCH 0016] staging: rtl8723cs: SIOCGIWFREQ reports the actual RF channel in monitor state
 
 aireplay-ng (and every other wext-based injector) refuses to transmit
 when the reported interface channel disagrees with the target AP:
@@ -26,6 +26,7 @@ radio actually is, so the wext consistency checks pass and frames
 reach the TX path fixed by 0013. Non-monitor behavior (associated:
 BSS DSConfig; unassociated: cur_channel) is unchanged.
 
+Signed-off-by: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
 ---
 --- a/drivers/staging/rtl8723cs/os_dep/linux/ioctl_linux.c
 +++ b/drivers/staging/rtl8723cs/os_dep/linux/ioctl_linux.c

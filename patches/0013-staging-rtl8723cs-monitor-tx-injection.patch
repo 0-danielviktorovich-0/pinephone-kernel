@@ -1,6 +1,5 @@
-
-From: pprescue forge <build@pprescue.local>
-Subject: [PATCH] staging: rtl8723cs: enable TX injection on nl80211 monitor interfaces
+From: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+Subject: [PATCH 0013] staging: rtl8723cs: enable TX injection on nl80211 monitor interfaces
 
 Two defects made raw 802.11 TX injection (aireplay-ng, scapy, mdk4,
 directed probe requests) unusable through nl80211/airmon-ng monitor
@@ -24,6 +23,8 @@ community (kali-pinephone issue #1, 2022).
 
 Fixes: RX-monitor ok, directed probe TX 0/30 via nl80211/RadioTap.
 
+Signed-off-by: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+---
 --- a/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
 +++ b/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
 @@ -4752,26 +4752,27 @@

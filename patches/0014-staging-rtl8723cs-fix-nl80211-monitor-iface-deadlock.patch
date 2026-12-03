@@ -1,5 +1,5 @@
-From: pprescue forge <build@pprescue.local>
-Subject: [PATCH] staging: rtl8723cs: fix nl80211 monitor interface creation deadlock
+From: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+Subject: [PATCH 0014] staging: rtl8723cs: fix nl80211 monitor interface creation deadlock
 
 `iw phy phy0 interface add mon0 type monitor` blocked forever (iw stuck
 in D state). Task stack dump on the device showed the block inside
@@ -27,6 +27,7 @@ no lock.
 Use them on both the monitor interface add and delete paths. This
 unlocks the nl80211 monitor TX-injection path fixed in 0013.
 
+Signed-off-by: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
 ---
 --- a/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
 +++ b/drivers/staging/rtl8723cs/os_dep/linux/ioctl_cfg80211.c
