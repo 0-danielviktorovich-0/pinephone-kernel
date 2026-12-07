@@ -1,0 +1,85 @@
+From: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+Subject: [PATCH 0021] usb: musb: gadget: do not flush FIFO with an unread packet on ep restart
+
+Фикс гонки musb functionfs→flush: детерминированный дедлок ADB-эшелона
+(sdb-0001 навечно offline) на PinePhone (#14-pprescue11, ванильный
+мейнлайн воспроизводим — код сверен с torvalds/master). Доказательства:
+svarog-device-bridge/evidence/xray2-sdbd-2026-12-08.md §4 + 12 журналов
+(xray2-A3-musb-trace.log: musb_g_rx → 3.2 мс → musb_ep_restart ровно в
+окне рукопожатия; хост-трейс ADB_TRACE=all: CNXN header+payload записаны
+без ошибок; strace телефона: read(ep1, 286) = -1 EINTR — payload не
+пришёл никогда).
+
+Условие воспроизведения: gadget-демон читает заголовок сообщения
+(24 Б) одним usb_request, payload (286 Б) — следующим синхронным read.
+Между запросами окно ~3–16 мс без поставленного usb_request (время
+userspace-обработки заголовка). Если host отправляет payload в этом
+окне: musb_g_rx() при next_request() == NULL просто выходит — пакет
+ОСТАЁТСЯ в FIFO с RXPKTRDY (musb уже ACK'нул трансфер хосту). При
+постановке следующего запроса musb_ep_restart() в RX-ветке БЕЗУСЛОВНО
+ставит MUSB_RXCSR_FLUSHFIFO (дважды) — непрочитанный payload
+УНИЧТОЖАЕТСЯ. Хост свой трансфер уже получил ACK и ждёт ответа,
+устройство ждёт payload, которого больше нет, — дедлок снимается только
+unbind'ом гаджета. adbd спасает лишь микросекундным окном — тоже гонка:
+паттерн «header-read → userspace-обработка → payload-read» теряет
+payload на musb у ЛЮБОГО демона с заметным меж-запросным окном.
+
+Фикс (~10 строк, musb_ep_restart(), RX-ветка): если RXPKTRDY уже
+установлен — в FIFO лежит непрочитанный пакет хоста, и терять его
+нельзя; вместо безусловного флаша пакет выдаётся рестартуемому запросу
+вызовом rxstate() — ровно то, что сделал бы musb_g_rx() при
+своевременной постановке запроса. Контекст совпадает с IRQ-путём
+(controller locked, IRQs blocked); вызовы musb_ep_restart() из
+musb_gadget_queue() (через musb_queue_resume_work), musb_gadget_set_halt
+(clear) и musb_gadget_ep0 clear-halt — один и тот же семантический
+случай «головной запрос очереди на незанятом эндпоинте», поведение
+для них единое. rxstate() сама защищена: при !desc/P_SENDSTALL/DMA busy
+выходит без чтения FIFO, giveback-путь идентичен IRQ-пути. На sunxi
+(PinePhone) dma_controller == NULL → rxstate() идёт PIO-путём
+(musb_read_fifo), DMA-ветки кода остаются для контроллеров с DMA.
+Ветка без пакета — прежний двойной write FLUSHFIFO без изменений.
+
+Проверка: dry-run серии 0001-0021 на чистом извлечении тарболла
+orange-pi-6.18-20260105-0049; гейт 0004 (3 цикла adb devices/shell id/
+push-pull sha256/sdb version + ioreg) и регресс-батарея (NCM/SSH,
+инъекция WEXT ≥1/30 → restore, STA NM, зарядка 0018, pstore, dmesg-дельта)
+— manifest.json kernel_12 / evidence bridge.
+
+Signed-off-by: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
+---
+ drivers/usb/musb/musb_gadget.c | 22 ++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+--- a/drivers/usb/musb/musb_gadget.c
++++ b/drivers/usb/musb/musb_gadget.c
+@@ -1171,9 +1171,25 @@
+ 		txstate(musb, req);
+ 	} else {
+ 		csr = musb_readw(epio, MUSB_RXCSR);
+-		csr |= MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_P_WZC_BITS;
+-		musb_writew(epio, MUSB_RXCSR, csr);
+-		musb_writew(epio, MUSB_RXCSR, csr);
++		if (csr & MUSB_RXCSR_RXPKTRDY) {
++			/*
++			 * An OUT packet is sitting in the FIFO: it arrived
++			 * while no request was queued (musb_g_rx() found
++			 * none and left RXPKTRDY set) and the host already
++			 * had the packet ACKed. Flushing the FIFO here would
++			 * destroy data the host considers delivered and the
++			 * request would never complete. Hand the pending
++			 * packet to this request instead, exactly as the RX
++			 * interrupt path (musb_g_rx() -> rxstate()) would
++			 * have done had the request been queued in time.
++			 * Same context: controller locked, IRQs blocked.
++			 */
++			rxstate(musb, req);
++		} else {
++			csr |= MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_P_WZC_BITS;
++			musb_writew(epio, MUSB_RXCSR, csr);
++			musb_writew(epio, MUSB_RXCSR, csr);
++		}
+ 	}
+ }
+ 
+-- 
+2.51.0
