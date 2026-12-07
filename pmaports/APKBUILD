@@ -4,7 +4,7 @@ _flavor=postmarketos-allwinner
 _config="config-$_flavor.$CARCH"
 pkgname=linux-$_flavor
 pkgver=6.18.3_git20260105
-pkgrel=13
+pkgrel=14
 _tag="orange-pi-6.18-20260105-0049"
 pkgdesc="Kernel fork with Pine64 patches (megi's tree, slightly patched)"
 arch="aarch64 armv7"
@@ -55,6 +55,7 @@ source="$pkgname-$_tag.tar.gz::https://github.com/Arnavion/linux/archive/refs/ta
 	0017-staging-rtl8723cs-nl80211-monitor-carrier.patch
 	0018-typec-anx7688-vbus-in-hold.patch
 	0019-arm64-dts-allwinner-a64-pinephone-add-ramoops-pstore-crashlog.patch
+	0020-ffs-hardening-backport.patch
 	"
 builddir="$srcdir/linux-$_tag"
 
@@ -83,7 +84,7 @@ build() {
 	# busybox `date -d`, which cannot parse this format -> gen_init_cpio falls
 	# back to time(NULL); full pinning would require patching kernel sources).
 	make ARCH="$_carch" LLVM=1 \
-		KBUILD_BUILD_VERSION="13-pprescue10" \
+		KBUILD_BUILD_VERSION="14-pprescue11" \
 		KBUILD_BUILD_HOST="build" \
 		KBUILD_BUILD_TIMESTAMP="Thu May 28 15:06:28 UTC 2026" \
 		CFLAGS_MODULE=-fno-pic \
@@ -124,4 +125,5 @@ f4fa70bff58853a7a3e84442087aeedc8e9877d9077a2d4b8699a97ed20ab2fdedaf63e8bf42af28
 28abafc4b9d0d83f338677718eaf5b0f71a6e9543e5b996b8af5362f350a0b93a1ac487209bd52920b7366e2e98be8a21b7e72344fd714c4ac76ab23ba896b85  0017-staging-rtl8723cs-nl80211-monitor-carrier.patch
 ffd0cf7c89456d7a6e2650dbadb377e44ef61bcb87eb4c54176365fac0919bed70568162467741cd0750cf907f628fbd43b5d769649e60e14b09cbaa0626d07d  0018-typec-anx7688-vbus-in-hold.patch
 fd78c09d3efacbd343aff6bfea91ce4ee6c3ee067ab1ab4e7bb13d609b74ddba8c8dbddd70a530b1e01aeddc7e4e46996d43941cc7adab52dad9dfe0d3c92f86  0019-arm64-dts-allwinner-a64-pinephone-add-ramoops-pstore-crashlog.patch
+de5b9de900734980e8a5158ff3193b48b5b3d32f7967e558093c42e9458f29cbc27588b3fcc3b8618d1b5010b9d2a5d4b9b01bf02ac53543dcddf189a4a53cdc  0020-ffs-hardening-backport.patch
 "
