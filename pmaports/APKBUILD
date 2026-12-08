@@ -3,12 +3,18 @@ maintainer="Arnav Singh <me@arnavion.dev>"
 _flavor=postmarketos-allwinner
 _config="config-$_flavor.$CARCH"
 pkgname=linux-$_flavor
-pkgver=6.18.3_git20260105
-pkgrel=15
-_tag="orange-pi-6.18-20260105-0049"
-pkgdesc="Kernel fork with Pine64 patches (megi's tree, slightly patched)"
+pkgver=6.18.67_git20261209
+pkgrel=16
+# Ядро №13: merge-дерево 67fdcdbc = orange-pi-6.18 (megi, коммит 6a4742b9) ×
+# stable v6.18.67 (3d3634ad), merge-base = v6.18.3 (a607c8f7 = stable-родитель
+# прежнего тега Arnavion orange-pi-6.18-20260105-0049). Тег Arnavion на 6.18
+# не обновлялся (ушёл на 6.19/7.x), megous/linux удалён — конфликтов 8, все
+# разрешены (5 gadget-функций = stable lifecycle, dwc3 = megi-фича под новым
+# API, stk3310 = обе стороны, rk3399-pp-pro dts = обе стороны). Регенерация
+# тарболла: git archive дерева 67fdcdbc (рецепт в forge/kernels/manifest.json).
+pkgdesc="Stable 6.18.y longterm with megi's Pine64 support (merge tree 67fdcdbc) + pprescue series"
 arch="aarch64 armv7"
-url="https://megous.com/git/linux/"
+url="https://www.kernel.org/"
 license="GPL-2.0-only"
 makedepends="
 	bison
@@ -33,7 +39,7 @@ options="!strip !check !tracedeps
 	pmb:cross-native
 	pmb:kconfigcheck-community
 	"
-source="$pkgname-$_tag.tar.gz::https://github.com/Arnavion/linux/archive/refs/tags/$_tag.tar.gz
+source="$pkgname-$pkgver.tar.gz
 	config-$_flavor.aarch64
 	config-$_flavor.armv7
 	0001-dts-add-dontbeevil-pinephone-devkit.patch
@@ -58,7 +64,7 @@ source="$pkgname-$_tag.tar.gz::https://github.com/Arnavion/linux/archive/refs/ta
 	0020-ffs-hardening-backport.patch
 	0021-musb-flushfifo-race.patch
 	"
-builddir="$srcdir/linux-$_tag"
+builddir="$srcdir/linux-$pkgver"
 
 case "$CARCH" in
 	aarch64*) _carch="arm64" ;;
@@ -85,7 +91,7 @@ build() {
 	# busybox `date -d`, which cannot parse this format -> gen_init_cpio falls
 	# back to time(NULL); full pinning would require patching kernel sources).
 	make ARCH="$_carch" LLVM=1 \
-		KBUILD_BUILD_VERSION="15-pprescue12" \
+		KBUILD_BUILD_VERSION="16-pprescue13" \
 		KBUILD_BUILD_HOST="build" \
 		KBUILD_BUILD_TIMESTAMP="Thu May 28 15:06:28 UTC 2026" \
 		CFLAGS_MODULE=-fno-pic \
@@ -104,7 +110,7 @@ package() {
 		INSTALL_DTBS_PATH="$pkgdir/boot/dtbs"
 }
 sha512sums="
-3f291658f6e9183d4a7c56c96bd6b6c84f16c3ce96c023a78b80695d90e029de53a19126b34cd770d72fc67204d59bb0f16c9a1a87876cdaa4d5d21f18dc6c49  linux-postmarketos-allwinner-orange-pi-6.18-20260105-0049.tar.gz
+149af121fda1ebda6ff083e3b782a11149b21a87db73b861a1a29abc66486fedf3a06744a02eade855f242c7d7be0b2d936a1aeaf9178551bcb55e1e9f05f7f8  linux-postmarketos-allwinner-6.18.67_git20261209.tar.gz
 89a60d6a18ea5089c28496006b3b823a62ec9983febe8084ed95096fef62cb6c88573282dc3b0d1a09e181a1db732de7cee829685fced83982100d1185b50549  config-postmarketos-allwinner.aarch64
 f12b53ed42811fc7fa90d7efda9372bb2e10c649f433b4eca2a9c2c7e9dc0b3e82450c3c94e18fcf287199d8aa4a5358daf005fbbaf363bdea9ad215a12241ec  config-postmarketos-allwinner.armv7
 5ee446b124ae551fab659fe51e4bf9a617218f464398ed899bb438c469e93bacc248b1a6d3936ac36ba812971170696765117f2b619fdd37e5ff21b46f01bde9  0001-dts-add-dontbeevil-pinephone-devkit.patch
@@ -126,6 +132,6 @@ f4fa70bff58853a7a3e84442087aeedc8e9877d9077a2d4b8699a97ed20ab2fdedaf63e8bf42af28
 28abafc4b9d0d83f338677718eaf5b0f71a6e9543e5b996b8af5362f350a0b93a1ac487209bd52920b7366e2e98be8a21b7e72344fd714c4ac76ab23ba896b85  0017-staging-rtl8723cs-nl80211-monitor-carrier.patch
 ffd0cf7c89456d7a6e2650dbadb377e44ef61bcb87eb4c54176365fac0919bed70568162467741cd0750cf907f628fbd43b5d769649e60e14b09cbaa0626d07d  0018-typec-anx7688-vbus-in-hold.patch
 fd78c09d3efacbd343aff6bfea91ce4ee6c3ee067ab1ab4e7bb13d609b74ddba8c8dbddd70a530b1e01aeddc7e4e46996d43941cc7adab52dad9dfe0d3c92f86  0019-arm64-dts-allwinner-a64-pinephone-add-ramoops-pstore-crashlog.patch
-de5b9de900734980e8a5158ff3193b48b5b3d32f7967e558093c42e9458f29cbc27588b3fcc3b8618d1b5010b9d2a5d4b9b01bf02ac53543dcddf189a4a53cdc  0020-ffs-hardening-backport.patch
+cdb0db6054e13b6e16c1a47ae3eda7c2f45ba64f69320105e24bb920afd8b36bccfb50cd6425c3f4505d4cd4caebe5de6d38351b482ad4f281e529502a34972e  0020-ffs-hardening-backport.patch
 449b3cf2392aa4d58f6a3c09c1baa26f6d77d85a1a3af21d2d3c5ff579ec87ac3cfca41cbc8c56d1f1a612f313239ae19ecfa59bdf40e58e6a1ca3e16750c908  0021-musb-flushfifo-race.patch
 "

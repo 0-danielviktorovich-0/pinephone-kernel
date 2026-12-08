@@ -1,150 +1,53 @@
 From: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
-Subject: [PATCH 0020] usb: gadget: functionfs: complete the stable backport
- of Al Viro's open/removal series (refcount rebalance)
+Subject: [PATCH 0020] usb: gadget: functionfs: cancel ->reset_work in ->kill_sb
 
-Исправление класса крэшей functionfs на телефоне (4 крэша 2026-12-07 на
-#13-pprescue10: ffs_data_put(): freeing -> refcount_t: underflow;
-use-after-free в ffs_ep0_release -> ffs_data_closed -> ffs_data_put ->
-каскад Oops в чужих подсистемах -> «Fixing recursive fault», телефон
-тёмный; svarog-device-bridge/evidence/xray-sdbd-2026-12-07.md).
+Апстрим 6.18.67 УЖЕ несёт два из трёх коммитов серии Ал Виро
+2025-11-17, которые закрывали крэши functionfs на телефоне
+(4 крэша 2026-12-07 на #13-pprescue10, refcount underflow + UAF
+ep-файлов):
 
-ВАЖНО: ядро УЖЕ несёт hunk-харденинг e5bf5ee26663 «functionfs: fix the
-open/removal races» (stable-бэкпорт b49c766856fb, вошёл в v6.18.3) —
-подтверждено фингерпринтом dynamic_debug-сайтов живого ядра
-(f_fs.c:2669/2784/2823/2878 = версии v6.18.3; до-харденинговые
-значения 2635/2751/2789/2845 невозможны) и sha512-пиннингом тарболла
-orange-pi-6.18-20260105-0049 в APKBUILD. Прежняя посылка итерации
-(«f_fs.c работающего ядра = старая бухгалтерия v6.18.2», файл
-forge/ff_fs.c) ОШИБОЧНА: этот файл = f_fs.c v6.18.0-6.18.2, а kheaders
-живого ядра вообще не содержит drivers/ — из телефона он не ехал.
+  - fcb898514354 «functionfs: don't abuse ffs_data_closed() on fs
+    shutdown» — в v6.18.67 kill_sb делает сам CLOSING+reset+put,
+    костыль «opened < 0» удалён (проверено по f_fs.c v6.18.67:
+    ffs_fs_kill_sb = CLOSING+reset+put, «opened) < 0» отсутствует);
+  - fe47466282a6 «functionfs: don't bother with ffs->ref in
+    ffs_data_{opened,closed}()» — ref убран из opened()/closed(),
+    ffs_data_closed без ffs_data_put (форма совпадает байт-в-байт).
 
-Ставится диагноз: e5bf5ee26663 — ОДИН коммит из серии Ал Виро
-2025-11-17, и в stable 6.18.3 уехал без двух соседних коммитов,
-перебалансирующих бухгалтерию. Следствие на v6.18.3:
-  - ffs_epfile_open берёт ТОЛЬКО atomic_inc_not_zero(&ffs->opened)
-    (без ref++), а ffs_epfile_release по-прежнему зовёт
-    ffs_data_closed() с безусловным ffs_data_put() в конце ->
-    КАЖДОЕ закрытие ep-файла сжигает чужой ref (mount/ep0/bind);
-  - err-путь epfile_open (inc_not_zero -> ffs_data_closed) сжигает
-    ref так же;
-  - ref обнуляется при живом mount -> «freeing» -> посмертные fput
-    демона работают с освобождённым ffs_data -> underflow+UAF
-    (байт-в-байт сигнатура крэшей телефона);
-  - kill_sb зовёт closed() с открытым счётчиком 0 -> ветка
-    «opened < 0» — задокументированный Апстримом костыль.
+Третий коммит серии в v6.18.67 ОТСУТСТВУЕТ:
 
-Минимальный закрывающий набор — три оставшихся коммита серии (тело —
-дословные апстрим-диффы, суммарно в один патч; применять после уже
-наличествующего e5bf5ee26663):
+  - 1544775687f0 «functionfs: need to cancel ->reset_work in
+    ->kill_sb()» — cancel_work_sync(&ffs->reset_work) после
+    ffs_data_reset() и до put; без него ffs может освободиться
+    с заякоренным в очереди reset_work (configfs-доступы после
+    reset невозможны — это точка cutoff). UAF воркера в новом
+    kill_sb-пути.
 
-1. fcb898514354 «functionfs: don't abuse ffs_data_closed() on fs
-   shutdown»: kill_sb делает сам CLOSING+reset+put (это единственный
-   легитимный потребитель mount-рефа), костыль «opened < 0» удалён из
-   ffs_data_closed. Закрывает: размазанную по kill_sb семантику
-   декремента и ложное срабатывание teardown-ветки.
+Этот патч = дословный бэкпорт недостающего компаньона (тело —
+апстрим-дифф 1544775687f0, подправлены только номера строк и
+оформление заголовка). Прежняя версия патча (три коммита серии
+в одном, итерация ядра №11) снята: два из трёх коммитов больше
+не применяются к v6.18.67 — их содержание уже в тарболле.
 
-2. fe47466282a6 «functionfs: don't bother with ffs->ref in
-   ffs_data_{opened,closed}()»: ref убран из opened()/closed() —
-   «A reference is held by the superblock (it's dropped in
-   ffs_kill_sb()) and filesystem will not get to ->kill_sb() while
-   there are any opened files». Закрывает ГЛАВНОЕ: сгорание чужих
-   ref'ов при закрытии ep-файлов и ep0 (после этого ref = mount +
-   bind, put'ы только у владельцев: fs_context-ошибки, kill_sb,
-   unbind) — само окно преждевременного freeing при живом mount.
-
-3. 1544775687f0 «functionfs: need to cancel ->reset_work in
-   ->kill_sb()»: cancel_work_sync(&ffs->reset_work) после
-   ffs_data_reset() и до put — защита от freeing ffs с заякоренным в
-   очереди reset_work (configfs-доступы после reset невозможны).
-   Закрывает UAF воркера в новом kill_sb-пути.
-
-Не берутся (не про бухгалтерию, рефакторинги): c7747fafaba0
-(simple_remove_by_name), 6ca67378d0e7 (convert functionfs).
-
-Опциональный ref на ffs_dev->ffs_data НЕ включён: с полным набором
-преждевременного freeing при живом mount больше нет (put'ы только у
-владельцев), а сырой указатель ffs_dev->ffs_data очищается в
-ffs_release_dev под ffs_dev_lock до освобождения ffs_data — не в
-пути крэшей; при доказанной гонке — отдельная итерация.
-
-Проверка: dry-run всей серии 0001-0020 на чистом извлечении тарболла
-(0020 применяется поверх девственного f_fs.c v6.18.3); итоговый
-f_fs.c = v6.18.3 + 3 коммита серии, sha256 сверяется в manifest.
+Проверка: dry-run серии 0001-0021 на свежем извлечении тарболла
+merge-дерева 67fdcdbc (megi orange-pi-6.18 × stable 6.18.67).
 
 Signed-off-by: Daniel Viktorovich Kamyshan <danielkamyshan@proton.me>
 ---
- drivers/usb/gadget/function/f_fs.c | 27 ++++++++++++++-------------
- 1 file changed, 14 insertions(+), 13 deletions(-)
+ drivers/usb/gadget/function/f_fs.c | 3 +++
+ 1 file changed, 3 insertions(+)
 
 --- a/drivers/usb/gadget/function/f_fs.c
 +++ b/drivers/usb/gadget/function/f_fs.c
-@@ -2099,12 +2099,21 @@
- 	return 0;
- }
- 
-+static void ffs_data_reset(struct ffs_data *ffs);
-+
- static void
- ffs_fs_kill_sb(struct super_block *sb)
- {
- 	kill_litter_super(sb);
--	if (sb->s_fs_info)
--		ffs_data_closed(sb->s_fs_info);
-+	if (sb->s_fs_info) {
-+		struct ffs_data *ffs = sb->s_fs_info;
-+		ffs->state = FFS_CLOSING;
-+		ffs_data_reset(ffs);
+@@ -2124,6 +2124,9 @@
+ 		struct ffs_data *ffs = sb->s_fs_info;
+ 		ffs->state = FFS_CLOSING;
+ 		ffs_data_reset(ffs);
 +		// no configfs accesses from that point on,
 +		// so no further schedule_work() is possible
 +		cancel_work_sync(&ffs->reset_work);
-+		ffs_data_put(ffs);
-+	}
- }
- 
- static struct file_system_type ffs_fs_type = {
-@@ -2142,7 +2151,6 @@
- /* ffs_data and ffs_function construction and destruction code **************/
- 
- static void ffs_data_clear(struct ffs_data *ffs);
--static void ffs_data_reset(struct ffs_data *ffs);
- 
- static void ffs_data_get(struct ffs_data *ffs)
- {
-@@ -2151,7 +2159,6 @@
- 
- static void ffs_data_opened(struct ffs_data *ffs)
- {
--	refcount_inc(&ffs->ref);
- 	if (atomic_add_return(1, &ffs->opened) == 1 &&
- 			ffs->state == FFS_DEACTIVATED) {
- 		ffs->state = FFS_CLOSING;
-@@ -2176,11 +2183,11 @@
- 
- static void ffs_data_closed(struct ffs_data *ffs)
- {
--	struct ffs_epfile *epfiles;
--	unsigned long flags;
--
- 	if (atomic_dec_and_test(&ffs->opened)) {
- 		if (ffs->no_disconnect) {
-+			struct ffs_epfile *epfiles;
-+			unsigned long flags;
-+
- 			ffs->state = FFS_DEACTIVATED;
- 			spin_lock_irqsave(&ffs->eps_lock, flags);
- 			epfiles = ffs->epfiles;
-@@ -2199,12 +2206,6 @@
- 			ffs_data_reset(ffs);
- 		}
+ 		ffs_data_put(ffs);
  	}
--	if (atomic_read(&ffs->opened) < 0) {
--		ffs->state = FFS_CLOSING;
--		ffs_data_reset(ffs);
--	}
--
--	ffs_data_put(ffs);
  }
- 
- static struct ffs_data *ffs_data_new(const char *dev_name)
 -- 
 2.51.0
