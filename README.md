@@ -120,7 +120,7 @@ jump to `pkgrel=1000+N` so our series never collides with upstream `rN` numbers.
 
 ## Related
 
-- **svarog-recovery-pinephone** (private): the parent project — Linux-native recovery for the PinePhone,
+- **svoboda-boot-pinephone-allwinner-a64** (private, ex-svarog-recovery-pinephone): the parent project — Linux-native recovery for the PinePhone,
   the build pipeline (docker forge), device test protocols and evidence logs. The
   kernels built from this series boot it.
 - Upstream: [postmarketOS pmaports](https://gitlab.postmarketos.org/postmarketOS/pmaports),
